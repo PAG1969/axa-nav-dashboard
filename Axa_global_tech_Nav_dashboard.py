@@ -177,7 +177,7 @@ def get_top_10_holdings(target_date=None):
                 "USD",
             ],
         })
-    # Hard Stop 4: November Holdings
+    # Hard Stop 4: November Holdings (Pre-Dec 2026 Tearsheet)
     elif target_date is not None and target_date < cutoff_dec:
         return pd.DataFrame({
             "Name": [
@@ -283,6 +283,22 @@ def get_top_10_holdings(target_date=None):
         })
 
 
+def apply_gbp_per_usd_translation(df, gbp_usd_series):
+    """Converts USD-denominated return columns into GBP returns using GBP-per-USD (1 / GBP=X)."""
+    if df.empty or gbp_usd_series is None or gbp_usd_series.empty:
+        return df
+
+    gbp_per_usd = (1.0 / gbp_usd_series.replace(0, np.nan)).reindex(df.index).ffill()
+    gbp_per_usd_ret = gbp_per_usd.pct_change().fillna(0.0)
+
+    non_usd_cols = {"000660.KS", "2330.TW", "KRW=X", "TWD=X", "GBP=X"}
+    out = df.copy()
+    for col in out.columns:
+        if col not in non_usd_cols:
+            out[col] = ((1.0 + out[col].fillna(0.0)) * (1.0 + gbp_per_usd_ret)) - 1.0
+    return out
+
+
 def run_portfolio_system():
     st.subheader("Model Execution & Performance Engine")
 
@@ -336,13 +352,20 @@ def run_portfolio_system():
         format="%.4f",
         step=0.001,
     )
-    ant_tier2_share = st.sidebar.slider(
-        "ANT Tail Sleeve Share (% of Tier-2)",
-        min_value=0.0,
-        max_value=15.0,
-        value=3.0,
-        step=0.5,
-    ) / 100.0
+    use_gbp_fx = st.sidebar.checkbox(
+        "Apply GBP/USD Translation (GBP=X)",
+        value=True,
+    )
+    ant_tier2_share = (
+        st.sidebar.slider(
+            "ANT Tail Sleeve Share (% of Tier-2)",
+            min_value=0.0,
+            max_value=15.0,
+            value=0.0,
+            step=0.5,
+        )
+        / 100.0
+    )
 
     masked_dates = {"2026-07-30"}
 
@@ -353,7 +376,7 @@ def run_portfolio_system():
     nov_holdings = get_top_10_holdings(pd.to_datetime("2026-11-15"))
     current_holdings = get_top_10_holdings(pd.to_datetime(uk_now.date()))
 
-    # Restored Tier-2 Extended Tickers (SOXX, IGV, CIEN, ANT, Core Residual)
+    # Restored Tier-2 Extended Tickers + FX (KRW=X, TWD=X, GBP=X)
     extended_tickers = [
         "SOXX",
         "QQQ",
@@ -366,6 +389,7 @@ def run_portfolio_system():
         "TSLA",
         "KRW=X",
         "TWD=X",
+        "GBP=X",
     ]
 
     tickers_list = list(
@@ -401,6 +425,9 @@ def run_portfolio_system():
     for t in ["000660.KS", "2330.TW"]:
         if t in returns_df.columns:
             returns_df[t] = returns_df[t].shift(1)
+
+    if use_gbp_fx and "GBP=X" in data.columns:
+        returns_df = apply_gbp_per_usd_translation(returns_df, data["GBP=X"])
 
     returns_df = returns_df.fillna(0.0)
 
@@ -629,6 +656,19 @@ def run_portfolio_system():
                 (1 + asset_returns["2330.TW"]) / (1 + fx_returns["TWD=X"])
             ) - 1
 
+        if use_gbp_fx and "GBP=X" in live_data.columns:
+            gbp_per_usd_live = 1.0 / live_data["GBP=X"].replace(0, np.nan).dropna()
+            if len(gbp_per_usd_live) >= 2:
+                gbp_usd_ret = (
+                    gbp_per_usd_live.iloc[-1] - gbp_per_usd_live.iloc[-2]
+                ) / gbp_per_usd_live.iloc[-2]
+                non_usd_live = {"000660.KS", "2330.TW", "KRW=X", "TWD=X", "GBP=X"}
+                for idx in asset_returns.index:
+                    if idx not in non_usd_live:
+                        asset_returns[idx] = (
+                            (1.0 + asset_returns[idx]) * (1.0 + gbp_usd_ret)
+                        ) - 1.0
+
         t1_return = 0.0
         for _, row in live_top_10.iterrows():
             t1_return += (row["Weight"] / tier1_weight) * asset_returns.get(
@@ -720,11 +760,12 @@ def run_portfolio_system():
                 "Settled Return (%)": round(ret, 2),
             })
 
-        driver_rows.append({
-            "Asset / Driver": f"Anthropic (ANT) [{ant_tier2_share*100:.1f}% of Tail]",
-            "Category": "Tier-2 Tail Sleeve",
-            "Settled Return (%)": round(live_ant_ret * 100, 2),
-        })
+        if ant_tier2_share > 0:
+            driver_rows.append({
+                "Asset / Driver": f"Anthropic (ANT) [{ant_tier2_share*100:.1f}% of Tail]",
+                "Category": "Tier-2 Tail Sleeve",
+                "Settled Return (%)": round(live_ant_ret * 100, 2),
+            })
 
         drivers_df = pd.DataFrame(driver_rows)
         st.dataframe(drivers_df)
