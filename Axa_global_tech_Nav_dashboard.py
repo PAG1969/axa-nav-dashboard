@@ -19,6 +19,7 @@ def get_top_10_holdings(target_date=None):
     cutoff_aug = pd.to_datetime("2026-08-01")
     cutoff_sep = pd.to_datetime("2026-09-01")
     cutoff_nov = pd.to_datetime("2026-11-01")
+    cutoff_dec = pd.to_datetime("2026-12-01")
 
     # Hard Stop 1: Prior to August (July Baseline)
     if target_date is not None and target_date < cutoff_aug:
@@ -176,8 +177,8 @@ def get_top_10_holdings(target_date=None):
                 "USD",
             ],
         })
-    # Current: November Onward (Latest FT Snapshot)[cite: 4]
-    else:
+    # Hard Stop 4: November Holdings
+    elif target_date is not None and target_date < cutoff_dec:
         return pd.DataFrame({
             "Name": [
                 "NVIDIA Corporation",
@@ -204,16 +205,16 @@ def get_top_10_holdings(target_date=None):
                 "AMD",
             ],
             "Weight": [
-                0.0781,  #[cite: 4]
-                0.0544,  #[cite: 4]
-                0.0534,  #[cite: 4]
-                0.0506,  #[cite: 4]
-                0.0479,  #[cite: 4]
-                0.0430,  #[cite: 4]
-                0.0385,  #[cite: 4]
-                0.0348,  #[cite: 4]
-                0.0338,  #[cite: 4]
-                0.0321,  #[cite: 4]
+                0.0781,
+                0.0544,
+                0.0534,
+                0.0506,
+                0.0479,
+                0.0430,
+                0.0385,
+                0.0348,
+                0.0338,
+                0.0321,
             ],
             "Currency": [
                 "USD",
@@ -228,13 +229,66 @@ def get_top_10_holdings(target_date=None):
                 "USD",
             ],
         })
+    # Current: December 2026 Onward (FT Tearsheet as of Dec 04, 2026 -> 46.65% Top 10)
+    else:
+        return pd.DataFrame({
+            "Name": [
+                "NVIDIA Corporation",
+                "Microsoft Corporation",
+                "Taiwan Semiconductor Manufacturing",
+                "SK hynix Inc",
+                "Alphabet Inc Class C",
+                "Micron Technology, Inc.",
+                "Broadcom Inc",
+                "JFrog Ltd.",
+                "Cloudflare, Inc.",
+                "Advanced Micro Devices, Inc.",
+            ],
+            "Ticker": [
+                "NVDA",
+                "MSFT",
+                "2330.TW",
+                "000660.KS",
+                "GOOG",
+                "MU",
+                "AVGO",
+                "FROG",
+                "NET",
+                "AMD",
+            ],
+            "Weight": [
+                0.0808,
+                0.0612,
+                0.0532,
+                0.0497,
+                0.0441,
+                0.0379,
+                0.0361,
+                0.0354,
+                0.0352,
+                0.0329,
+            ],
+            "Currency": [
+                "USD",
+                "USD",
+                "TWD",
+                "KRW",
+                "USD",
+                "USD",
+                "USD",
+                "USD",
+                "USD",
+                "USD",
+            ],
+        })
 
 
 def run_portfolio_system():
     st.subheader("Model Execution & Performance Engine")
 
     start_date = "2026-07-01"
-    end_date = "2026-12-03"
+    uk_now = datetime.datetime.now(ZoneInfo("Europe/London"))
+    end_date = (uk_now.date() + timedelta(days=1)).strftime("%Y-%m-%d")
 
     actual_dates = [
         "2026-07-13", "2026-07-14", "2026-07-15", "2026-07-16", "2026-07-17",
@@ -256,8 +310,8 @@ def run_portfolio_system():
         "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09",
         "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-16",
         "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23",
-        "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30",  
-        "2026-12-01", "2026-12-02",
+        "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30",
+        "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
     ]
 
     actual_nav_path = [
@@ -271,7 +325,7 @@ def run_portfolio_system():
         4.030, 4.010, 4.000, 3.880, 3.920, 4.000, 4.100, 4.090, 3.910, 3.820,
         3.680, 3.760, 3.680, 3.430, 3.520, 3.700, 3.790, 3.840, 3.840, 3.720,
         3.620, 3.610, 3.710, 3.500, 3.400, 3.540, 3.360, 3.420, 3.490, 3.600,
-        3.690, 3.790,
+        3.690, 3.790, 3.770, 3.750,
     ]
 
     # --- SIDEBAR WIDGETS FOR DYNAMIC CONTROL ---
@@ -289,7 +343,8 @@ def run_portfolio_system():
     aug_holdings = get_top_10_holdings(pd.to_datetime("2026-08-15"))
     sep_holdings = get_top_10_holdings(pd.to_datetime("2026-09-15"))
     oct_holdings = get_top_10_holdings(pd.to_datetime("2026-10-15"))
-    current_holdings = get_top_10_holdings(pd.to_datetime("2026-12-02"))
+    nov_holdings = get_top_10_holdings(pd.to_datetime("2026-11-15"))
+    current_holdings = get_top_10_holdings(pd.to_datetime(uk_now.date()))
 
     # Restored Tier-2 Extended Tickers (SOXX, IGV, CIEN, Core Residual)
     extended_tickers = [
@@ -311,6 +366,7 @@ def run_portfolio_system():
             + aug_holdings["Ticker"].tolist()
             + sep_holdings["Ticker"].tolist()
             + oct_holdings["Ticker"].tolist()
+            + nov_holdings["Ticker"].tolist()
             + current_holdings["Ticker"].tolist()
             + extended_tickers
         )
@@ -371,7 +427,6 @@ def run_portfolio_system():
             if idx_date not in returns_df.index:
                 continue
 
-            # Shift return lookup back one trading day to align with publication lag
             prev_idx = returns_df.index.get_loc(idx_date)
             if prev_idx == 0:
                 continue
@@ -382,8 +437,7 @@ def run_portfolio_system():
             t2_w = 1.0 - t1_w
 
             t1_ret_val = sum(
-                (row["Weight"] / t1_w)
-                * returns_df[row["Ticker"]].loc[lagged_date]
+                (row["Weight"] / t1_w) * returns_df[row["Ticker"]].loc[lagged_date]
                 for _, row in day_top_10.iterrows()
             )
 
@@ -446,8 +500,7 @@ def run_portfolio_system():
             t2_w = 1.0 - t1_w
 
             t1_ret_val = sum(
-                (row["Weight"] / t1_w)
-                * returns_df[row["Ticker"]].loc[lagged_date]
+                (row["Weight"] / t1_w) * returns_df[row["Ticker"]].loc[lagged_date]
                 for _, row in day_top_10.iterrows()
             )
             t2_ret_val = (
@@ -525,7 +578,7 @@ def run_portfolio_system():
     st.plotly_chart(cash_fig, use_container_width=True)
 
     st.subheader("Live Pre-Market Prediction (11:00 AM Decision Engine)")
-    live_top_10 = get_top_10_holdings(pd.to_datetime("2026-11-06"))
+    live_top_10 = get_top_10_holdings(pd.to_datetime(uk_now.date()))
     tier1_weight = live_top_10["Weight"].sum()
     tier2_weight = 1.0 - tier1_weight
 
