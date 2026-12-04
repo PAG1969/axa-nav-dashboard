@@ -19,7 +19,7 @@ def get_top_10_holdings(target_date=None):
     cutoff_aug = pd.to_datetime("2026-08-01")
     cutoff_sep = pd.to_datetime("2026-09-01")
     cutoff_nov = pd.to_datetime("2026-11-01")
-    cutoff_dec = pd.to_datetime("2026-12-01")
+    cutoff_dec = pd.to_datetime("2026-11-24")
 
     # Hard Stop 1: Prior to August (July Baseline)
     if target_date is not None and target_date < cutoff_aug:
