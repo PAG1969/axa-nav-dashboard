@@ -351,7 +351,7 @@ def run_portfolio_system():
         / 100.0
     )
 
-    masked_dates = {"2026-07-30"}
+    masked_dates = {"2026-07-30", "2026-11-25"}
 
     past_holdings = get_top_10_holdings(pd.to_datetime("2026-07-15"))
     aug_holdings = get_top_10_holdings(pd.to_datetime("2026-08-15"))
