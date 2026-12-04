@@ -624,7 +624,7 @@ def run_portfolio_system():
             asset_returns["000660.KS"] = (
                 (1 + asset_returns["000660.KS"]) / (1 + fx_returns["KRW=X"])
             ) - 1
-        if "2330.TW" in asset_returns.index and "TWD=X" in fx_returns.columns:
+        if "2330.TW" in asset_returns.index and "TWD=X" in fx_returns.index:
             asset_returns["2330.TW"] = (
                 (1 + asset_returns["2330.TW"]) / (1 + fx_returns["TWD=X"])
             ) - 1
