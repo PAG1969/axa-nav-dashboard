@@ -19,7 +19,7 @@ def get_top_10_holdings(target_date=None):
     cutoff_aug = pd.to_datetime("2026-08-01")
     cutoff_sep = pd.to_datetime("2026-09-01")
     cutoff_nov = pd.to_datetime("2026-11-01")
-    cutoff_dec = pd.to_datetime("2026-11-24")
+    cutoff_dec = pd.to_datetime("2026-11-24")  # Rolled back 1 week for late-Nov rotation
 
     # Hard Stop 1: Prior to August (July Baseline)
     if target_date is not None and target_date < cutoff_aug:
@@ -229,7 +229,7 @@ def get_top_10_holdings(target_date=None):
                 "USD",
             ],
         })
-    # Current: December 2026 Onward (FT Tearsheet as of Dec 04, 2026 -> 46.65% Top 10)
+    # Current: December 2026 Tearsheet Snapshot (46.65% Top 10 / 53.35% Tail)
     else:
         return pd.DataFrame({
             "Name": [
@@ -336,6 +336,13 @@ def run_portfolio_system():
         format="%.4f",
         step=0.001,
     )
+    ant_tier2_share = st.sidebar.slider(
+        "ANT Tail Sleeve Share (% of Tier-2)",
+        min_value=0.0,
+        max_value=15.0,
+        value=3.0,
+        step=0.5,
+    ) / 100.0
 
     masked_dates = {"2026-07-30"}
 
@@ -346,13 +353,14 @@ def run_portfolio_system():
     nov_holdings = get_top_10_holdings(pd.to_datetime("2026-11-15"))
     current_holdings = get_top_10_holdings(pd.to_datetime(uk_now.date()))
 
-    # Restored Tier-2 Extended Tickers (SOXX, IGV, CIEN, Core Residual)
+    # Restored Tier-2 Extended Tickers (SOXX, IGV, CIEN, ANT, Core Residual)
     extended_tickers = [
         "SOXX",
         "QQQ",
         "IGV",
         "XNTK",
         "CIEN",
+        "ANT",
         "META",
         "AMZN",
         "TSLA",
@@ -407,15 +415,21 @@ def run_portfolio_system():
     soxx_ret = returns_df["SOXX"].fillna(0.0)
     igv_ret = returns_df["IGV"].fillna(0.0)
     cien_ret = returns_df["CIEN"].fillna(0.0)
+    ant_ret = (
+        returns_df["ANT"].fillna(0.0)
+        if "ANT" in returns_df.columns
+        else pd.Series(0.0, index=returns_df.index)
+    )
 
-    # Core residual including AMZN, TSLA, META
+    # Core residual including META, AMZN, TSLA
     core_residual_ret = (
-        returns_df["AMZN"].fillna(0.0)
+        returns_df["META"].fillna(0.0)
+        + returns_df["AMZN"].fillna(0.0)
         + returns_df["TSLA"].fillna(0.0)
-        + returns_df["META"].fillna(0.0)
     ) / 3.0
 
     daily_fee_drag = 0.0068 / 365.0
+    t2_proxy_scale = 1.0 - ant_tier2_share
 
     def objective(weights):
         w_soxx, w_igv, w_cien, w_core = weights
@@ -442,12 +456,13 @@ def run_portfolio_system():
                 for _, row in day_top_10.iterrows()
             )
 
-            t2_ret_val = (
+            t2_ret_val = t2_proxy_scale * (
                 (w_soxx * soxx_ret.loc[lagged_date])
                 + (w_igv * igv_ret.loc[lagged_date])
                 + (w_cien * cien_ret.loc[lagged_date])
                 + (w_core * core_residual_ret.loc[lagged_date])
-            )
+            ) + (ant_tier2_share * ant_ret.loc[lagged_date])
+
             gross_return = (
                 (t1_w * t1_ret_val) + (t2_w * t2_ret_val) - daily_fee_drag
             )
@@ -504,12 +519,13 @@ def run_portfolio_system():
                 (row["Weight"] / t1_w) * returns_df[row["Ticker"]].loc[lagged_date]
                 for _, row in day_top_10.iterrows()
             )
-            t2_ret_val = (
+            t2_ret_val = t2_proxy_scale * (
                 (opt_soxx * soxx_ret.loc[lagged_date])
                 + (opt_igv * igv_ret.loc[lagged_date])
                 + (opt_cien * cien_ret.loc[lagged_date])
                 + (opt_core * core_residual_ret.loc[lagged_date])
-            )
+            ) + (ant_tier2_share * ant_ret.loc[lagged_date])
+
             gross_return = (
                 (t1_w * t1_ret_val) + (t2_w * t2_ret_val) - daily_fee_drag
             )
@@ -608,7 +624,7 @@ def run_portfolio_system():
             asset_returns["000660.KS"] = (
                 (1 + asset_returns["000660.KS"]) / (1 + fx_returns["KRW=X"])
             ) - 1
-        if "2330.TW" in asset_returns.index and "TWD=X" in fx_returns.index:
+        if "2330.TW" in asset_returns.index and "TWD=X" in fx_returns.columns:
             asset_returns["2330.TW"] = (
                 (1 + asset_returns["2330.TW"]) / (1 + fx_returns["TWD=X"])
             ) - 1
@@ -624,13 +640,14 @@ def run_portfolio_system():
             + asset_returns.get("AMZN", 0.0)
             + asset_returns.get("TSLA", 0.0)
         ) / 3.0
+        live_ant_ret = asset_returns.get("ANT", 0.0)
 
-        t2_return = (
+        t2_return = t2_proxy_scale * (
             (opt_soxx * asset_returns.get("SOXX", 0.0))
             + (opt_igv * asset_returns.get("IGV", 0.0))
             + (opt_cien * asset_returns.get("CIEN", 0.0))
             + (opt_core * live_core_residual)
-        )
+        ) + (ant_tier2_share * live_ant_ret)
 
         official_noon_nav = override_noon_nav
 
@@ -702,6 +719,12 @@ def run_portfolio_system():
                 "Category": "Tier-1 Direct",
                 "Settled Return (%)": round(ret, 2),
             })
+
+        driver_rows.append({
+            "Asset / Driver": f"Anthropic (ANT) [{ant_tier2_share*100:.1f}% of Tail]",
+            "Category": "Tier-2 Tail Sleeve",
+            "Settled Return (%)": round(live_ant_ret * 100, 2),
+        })
 
         drivers_df = pd.DataFrame(driver_rows)
         st.dataframe(drivers_df)
