@@ -18,9 +18,9 @@ def get_top_10_holdings(target_date=None):
 
     cutoff_aug = pd.to_datetime("2026-08-01")
     cutoff_sep = pd.to_datetime("2026-09-01")
-    cutoff_nov = pd.to_datetime("2026-10-01")
+    cutoff_oct = pd.to_datetime("2026-10-01")
     cutoff_nov = pd.to_datetime("2026-11-01")
-    cutoff_dec = pd.to_datetime("2026-12-01")
+    cutoff_dec = pd.to_datetime("2026-11-24")  # Rolled back 1 week for late-Nov rotation
 
     # Hard Stop 1: Prior to August (July Baseline)
     if target_date is not None and target_date < cutoff_aug:
@@ -126,7 +126,59 @@ def get_top_10_holdings(target_date=None):
                 "USD",
             ],
         })
-    # Hard Stop 3: October Holdings (Prior Snapshot)
+    # Hard Stop 3: September Holdings (Sept 1 - Sept 30)
+    elif target_date is not None and target_date < cutoff_oct:
+        return pd.DataFrame({
+            "Name": [
+                "SK Hynix",
+                "NVIDIA",
+                "TSMC",
+                "Alphabet Class C",
+                "Micron",
+                "Lam Research",
+                "Broadcom",
+                "Astera Labs",
+                "Jfrog",
+                "AMD",
+            ],
+            "Ticker": [
+                "000660.KS",
+                "NVDA",
+                "2330.TW",
+                "GOOG",
+                "MU",
+                "LRCX",
+                "AVGO",
+                "ALAB",
+                "FROG",
+                "AMD",
+            ],
+            "Weight": [
+                0.0696,
+                0.0658,
+                0.0587,
+                0.0537,
+                0.0454,
+                0.0396,
+                0.0386,
+                0.0344,
+                0.0304,
+                0.0280,
+            ],
+            "Currency": [
+                "KRW",
+                "USD",
+                "TWD",
+                "USD",
+                "USD",
+                "USD",
+                "USD",
+                "USD",
+                "USD",
+                "USD",
+            ],
+        })
+    # Hard Stop 4: October Holdings (Oct 1 - Oct 31)
     elif target_date is not None and target_date < cutoff_nov:
         return pd.DataFrame({
             "Name": [
@@ -178,7 +230,7 @@ def get_top_10_holdings(target_date=None):
                 "USD",
             ],
         })
-    # Hard Stop 4: November Holdings (Pre-Dec 2026 Tearsheet)
+    # Hard Stop 5: November Holdings (Nov 1 - Nov 23)
     elif target_date is not None and target_date < cutoff_dec:
         return pd.DataFrame({
             "Name": [
@@ -312,7 +364,7 @@ def run_portfolio_system():
         "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-16",
         "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23",
         "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30",
-        "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07", 
+        "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07",
         "2026-12-08", "2026-12-09",
     ]
 
@@ -327,7 +379,7 @@ def run_portfolio_system():
         4.030, 4.010, 4.000, 3.880, 3.920, 4.000, 4.100, 4.090, 3.910, 3.820,
         3.680, 3.760, 3.680, 3.430, 3.520, 3.700, 3.790, 3.840, 3.840, 3.720,
         3.620, 3.610, 3.710, 3.500, 3.400, 3.540, 3.360, 3.420, 3.490, 3.600,
-        3.690, 3.780, 3.770, 3.760, 3.700, 3.604, 3.620
+        3.690, 3.780, 3.770, 3.760, 3.700, 3.604, 3.620,
     ]
 
     # --- SIDEBAR WIDGETS FOR DYNAMIC CONTROL ---
@@ -338,22 +390,24 @@ def run_portfolio_system():
         format="%.4f",
         step=0.001,
     )
-    use_former_top10_tail = st.sidebar.checkbox(
-        "Include Former Top-10 Tail Sleeve (LRCX + ALAB)",
+    use_dec_uplift = st.sidebar.checkbox(
+        "Apply Post-Dec-01 Uplift",
         value=True,
     )
-    former_top10_share = (
-        st.sidebar.slider(
-            "Former Top-10 Tail Share (% of Tier-2)",
-            min_value=0.0,
-            max_value=20.0,
-            value=6.0,
-            step=0.5,
-        )
-        / 100.0
+    dec_uplift_pct = st.sidebar.number_input(
+        "Dec-01+ Uplift (%)",
+        value=5.0,
+        min_value=-25.0,
+        max_value=25.0,
+        step=0.5,
+        format="%.1f",
+    )
+    dec_uplift_mode = st.sidebar.selectbox(
+        "Uplift Mode",
+        options=["One-Step at Dec-01", "Level Multiplier (Dec-01+)"],
     )
 
-    masked_dates = {"2026-07-30"}
+    masked_dates = {"2026-07-30", "2026-11-25"}
 
     past_holdings = get_top_10_holdings(pd.to_datetime("2026-07-15"))
     aug_holdings = get_top_10_holdings(pd.to_datetime("2026-08-15"))
@@ -362,15 +416,12 @@ def run_portfolio_system():
     nov_holdings = get_top_10_holdings(pd.to_datetime("2026-11-15"))
     current_holdings = get_top_10_holdings(pd.to_datetime(uk_now.date()))
 
-    # Extended Tier-2 Tickers including former Top-10 names LRCX and ALAB
     extended_tickers = [
         "SOXX",
         "QQQ",
         "IGV",
         "XNTK",
         "CIEN",
-        "LRCX",
-        "ALAB",
         "META",
         "AMZN",
         "TSLA",
@@ -393,21 +444,29 @@ def run_portfolio_system():
     data = yf.download(
         tickers_list, start=start_date, end=end_date, progress=False
     )["Close"]
-    returns_df = data.pct_change().dropna(how="all")
-    fx_returns = data[["KRW=X", "TWD=X"]].pct_change().dropna(how="all")
 
+    # Clean equity-aligned close table (forward-fill FX across equity trading days)
+    equity_cols = [c for c in data.columns if c not in {"KRW=X", "TWD=X"}]
+    equity_closes = data[equity_cols].dropna(how="all")
+    fx_closes = data[["KRW=X", "TWD=X"]].reindex(equity_closes.index).ffill()
+
+    returns_df = equity_closes.pct_change().dropna(how="all")
+    fx_returns = fx_closes.pct_change().reindex(returns_df.index).fillna(0.0)
+
+    # Convert KRW and TWD local returns to USD using lagged FX change
     if "000660.KS" in returns_df.columns and "KRW=X" in fx_returns.columns:
-        krw_ret = fx_returns["KRW=X"].shift(1).fillna(0)
+        krw_ret = fx_returns["KRW=X"].shift(1).fillna(0.0)
         returns_df["000660.KS"] = (
-            (1 + returns_df["000660.KS"]) / (1 + krw_ret)
-        ) - 1
+            (1.0 + returns_df["000660.KS"]) / (1.0 + krw_ret)
+        ) - 1.0
 
     if "2330.TW" in returns_df.columns and "TWD=X" in fx_returns.columns:
-        twd_ret = fx_returns["TWD=X"].shift(1).fillna(0)
+        twd_ret = fx_returns["TWD=X"].shift(1).fillna(0.0)
         returns_df["2330.TW"] = (
-            (1 + returns_df["2330.TW"]) / (1 + twd_ret)
-        ) - 1
+            (1.0 + returns_df["2330.TW"]) / (1.0 + twd_ret)
+        ) - 1.0
 
+    # Shift Asian equity returns by 1 trading day to align with UK/US valuation window
     for t in ["000660.KS", "2330.TW"]:
         if t in returns_df.columns:
             returns_df[t] = returns_df[t].shift(1)
@@ -425,19 +484,6 @@ def run_portfolio_system():
     soxx_ret = returns_df["SOXX"].fillna(0.0)
     igv_ret = returns_df["IGV"].fillna(0.0)
     cien_ret = returns_df["CIEN"].fillna(0.0)
-    lrcx_ret = (
-        returns_df["LRCX"].fillna(0.0)
-        if "LRCX" in returns_df.columns
-        else pd.Series(0.0, index=returns_df.index)
-    )
-    alab_ret = (
-        returns_df["ALAB"].fillna(0.0)
-        if "ALAB" in returns_df.columns
-        else pd.Series(0.0, index=returns_df.index)
-    )
-
-    # Equal-weighted sleeve for former Top-10 names (LRCX + ALAB)
-    former_top10_ret = (lrcx_ret + alab_ret) / 2.0
 
     # Core residual including META, AMZN, TSLA
     core_residual_ret = (
@@ -447,8 +493,8 @@ def run_portfolio_system():
     ) / 3.0
 
     daily_fee_drag = 0.0068 / 365.0
-    active_former_share = former_top10_share if use_former_top10_tail else 0.0
-    t2_proxy_scale = 1.0 - active_former_share
+    dec_cutoff = pd.to_datetime("2026-12-01")
+    uplift_factor = 1.0 + (dec_uplift_pct / 100.0)
 
     def objective(weights):
         w_soxx, w_igv, w_cien, w_core = weights
@@ -475,18 +521,29 @@ def run_portfolio_system():
                 for _, row in day_top_10.iterrows()
             )
 
-            t2_ret_val = t2_proxy_scale * (
+            t2_ret_val = (
                 (w_soxx * soxx_ret.loc[lagged_date])
                 + (w_igv * igv_ret.loc[lagged_date])
                 + (w_cien * cien_ret.loc[lagged_date])
                 + (w_core * core_residual_ret.loc[lagged_date])
-            ) + (active_former_share * former_top10_ret.loc[lagged_date])
+            )
 
             gross_return = (
                 (t1_w * t1_ret_val) + (t2_w * t2_ret_val) - daily_fee_drag
             )
 
             next_nav = modeled[-1] * (1.0 + gross_return)
+            if use_dec_uplift and idx_date >= dec_cutoff:
+                if dec_uplift_mode == "One-Step at Dec-01":
+                    prev_date = pd.to_datetime(matched_dates[i - 1])
+                    if prev_date < dec_cutoff:
+                        next_nav *= uplift_factor
+                    eval_nav = next_nav
+                else:
+                    eval_nav = next_nav * uplift_factor
+            else:
+                eval_nav = next_nav
+
             modeled.append(next_nav)
 
             if (
@@ -494,7 +551,7 @@ def run_portfolio_system():
                 and d_str not in masked_dates
             ):
                 actual_val = actual_nav_dict[d_str]
-                te_pct = abs((next_nav - actual_val) / actual_val) * 100
+                te_pct = abs((eval_nav - actual_val) / actual_val) * 100
                 errors.append(te_pct)
 
         return np.mean(errors) if errors else 0.0
@@ -538,19 +595,30 @@ def run_portfolio_system():
                 (row["Weight"] / t1_w) * returns_df[row["Ticker"]].loc[lagged_date]
                 for _, row in day_top_10.iterrows()
             )
-            t2_ret_val = t2_proxy_scale * (
+            t2_ret_val = (
                 (opt_soxx * soxx_ret.loc[lagged_date])
                 + (opt_igv * igv_ret.loc[lagged_date])
                 + (opt_cien * cien_ret.loc[lagged_date])
                 + (opt_core * core_residual_ret.loc[lagged_date])
-            ) + (active_former_share * former_top10_ret.loc[lagged_date])
+            )
 
             gross_return = (
                 (t1_w * t1_ret_val) + (t2_w * t2_ret_val) - daily_fee_drag
             )
 
             current_model_nav = current_model_nav * (1.0 + gross_return)
-            modeled_val = current_model_nav
+
+            if use_dec_uplift and idx_date >= dec_cutoff:
+                if dec_uplift_mode == "One-Step at Dec-01":
+                    prev_date = pd.to_datetime(matched_dates[i - 1])
+                    if prev_date < dec_cutoff:
+                        current_model_nav *= uplift_factor
+                    modeled_val = current_model_nav
+                else:
+                    modeled_val = current_model_nav * uplift_factor
+            else:
+                modeled_val = current_model_nav
+
             te_pct = abs((modeled_val - actual_val) / actual_val) * 100
 
         backtest_data.append({
@@ -641,12 +709,12 @@ def run_portfolio_system():
 
         if "000660.KS" in asset_returns.index and "KRW=X" in fx_returns.index:
             asset_returns["000660.KS"] = (
-                (1 + asset_returns["000660.KS"]) / (1 + fx_returns["KRW=X"])
-            ) - 1
+                (1.0 + asset_returns["000660.KS"]) / (1.0 + fx_returns["KRW=X"])
+            ) - 1.0
         if "2330.TW" in asset_returns.index and "TWD=X" in fx_returns.index:
             asset_returns["2330.TW"] = (
-                (1 + asset_returns["2330.TW"]) / (1 + fx_returns["TWD=X"])
-            ) - 1
+                (1.0 + asset_returns["2330.TW"]) / (1.0 + fx_returns["TWD=X"])
+            ) - 1.0
 
         t1_return = 0.0
         for _, row in live_top_10.iterrows():
@@ -659,16 +727,13 @@ def run_portfolio_system():
             + asset_returns.get("AMZN", 0.0)
             + asset_returns.get("TSLA", 0.0)
         ) / 3.0
-        live_former_top10_ret = (
-            asset_returns.get("LRCX", 0.0) + asset_returns.get("ALAB", 0.0)
-        ) / 2.0
 
-        t2_return = t2_proxy_scale * (
+        t2_return = (
             (opt_soxx * asset_returns.get("SOXX", 0.0))
             + (opt_igv * asset_returns.get("IGV", 0.0))
             + (opt_cien * asset_returns.get("CIEN", 0.0))
             + (opt_core * live_core_residual)
-        ) + (active_former_share * live_former_top10_ret)
+        )
 
         official_noon_nav = override_noon_nav
 
@@ -739,16 +804,6 @@ def run_portfolio_system():
                 "Asset / Driver": f"{name} ({ticker})",
                 "Category": "Tier-1 Direct",
                 "Settled Return (%)": round(ret, 2),
-            })
-
-        if active_former_share > 0:
-            driver_rows.append({
-                "Asset / Driver": (
-                    f"Former Top-10 (LRCX + ALAB) [{active_former_share*100:.1f}%"
-                    " of Tail]"
-                ),
-                "Category": "Tier-2 Tail Sleeve",
-                "Settled Return (%)": round(live_former_top10_ret * 100, 2),
             })
 
         drivers_df = pd.DataFrame(driver_rows)
