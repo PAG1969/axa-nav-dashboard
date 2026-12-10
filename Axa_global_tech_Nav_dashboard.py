@@ -12,7 +12,7 @@ st.title("AXA Global Technology D-Class Unit NAV Predictor")
 st.write("Streamlit Dashboard Active 🚀 (Multi-Hard Stop Architecture)")
 
 
-def get_top_10_holdings(target_date=None):
+def get_top_10_holdings(target_date=None, dec_cutoff_date="2026-12-01"):
     if target_date is not None:
         target_date = pd.to_datetime(target_date)
 
@@ -20,7 +20,7 @@ def get_top_10_holdings(target_date=None):
     cutoff_sep = pd.to_datetime("2026-09-01")
     cutoff_oct = pd.to_datetime("2026-10-01")
     cutoff_nov = pd.to_datetime("2026-11-01")
-    cutoff_dec = pd.to_datetime("2026-11-24")  # Rolled back 1 week for late-Nov rotation
+    cutoff_dec = pd.to_datetime(dec_cutoff_date)
 
     # Hard Stop 1: Prior to August (July Baseline)
     if target_date is not None and target_date < cutoff_aug:
@@ -230,7 +230,7 @@ def get_top_10_holdings(target_date=None):
                 "USD",
             ],
         })
-    # Hard Stop 5: November Holdings (Nov 1 - Nov 23)
+    # Hard Stop 5: November Holdings (Pre-December Cutoff)
     elif target_date is not None and target_date < cutoff_dec:
         return pd.DataFrame({
             "Name": [
@@ -391,11 +391,11 @@ def run_portfolio_system():
         step=0.001,
     )
     use_dec_uplift = st.sidebar.checkbox(
-        "Apply Post-Dec-01 Uplift",
+        "Apply Uplift",
         value=True,
     )
     dec_uplift_pct = st.sidebar.number_input(
-        "Dec-01+ Uplift (%)",
+        "Uplift (%)",
         value=5.0,
         min_value=-25.0,
         max_value=25.0,
@@ -404,17 +404,44 @@ def run_portfolio_system():
     )
     dec_uplift_mode = st.sidebar.selectbox(
         "Uplift Mode",
-        options=["One-Step at Dec-01", "Level Multiplier (Dec-01+)"],
+        options=["One-Step at Cutoff", "Level Multiplier (Cutoff+)"],
+    )
+    uplift_start_date = st.sidebar.date_input(
+        "Uplift / Dec Cutoff Start Date",
+        value=datetime.date(2026, 11, 26),
+    )
+    dec_cutoff_setting = st.sidebar.selectbox(
+        "December Holdings Cutoff (`cutoff_dec`)",
+        options=["2026-12-01", "2026-11-24"],
+        index=0,
+    )
+    mask_nov_25 = st.sidebar.checkbox(
+        "Mask Nov 25 (`2026-11-25`) in Optimizer",
+        value=False,
     )
 
-    masked_dates = {"2026-07-30", "2026-11-25"}
+    masked_dates = {"2026-07-30"}
+    if mask_nov_25:
+        masked_dates.add("2026-11-25")
 
-    past_holdings = get_top_10_holdings(pd.to_datetime("2026-07-15"))
-    aug_holdings = get_top_10_holdings(pd.to_datetime("2026-08-15"))
-    sep_holdings = get_top_10_holdings(pd.to_datetime("2026-09-15"))
-    oct_holdings = get_top_10_holdings(pd.to_datetime("2026-10-15"))
-    nov_holdings = get_top_10_holdings(pd.to_datetime("2026-11-15"))
-    current_holdings = get_top_10_holdings(pd.to_datetime(uk_now.date()))
+    past_holdings = get_top_10_holdings(
+        pd.to_datetime("2026-07-15"), dec_cutoff_setting
+    )
+    aug_holdings = get_top_10_holdings(
+        pd.to_datetime("2026-08-15"), dec_cutoff_setting
+    )
+    sep_holdings = get_top_10_holdings(
+        pd.to_datetime("2026-09-15"), dec_cutoff_setting
+    )
+    oct_holdings = get_top_10_holdings(
+        pd.to_datetime("2026-10-15"), dec_cutoff_setting
+    )
+    nov_holdings = get_top_10_holdings(
+        pd.to_datetime("2026-11-15"), dec_cutoff_setting
+    )
+    current_holdings = get_top_10_holdings(
+        pd.to_datetime(uk_now.date()), dec_cutoff_setting
+    )
 
     extended_tickers = [
         "SOXX",
@@ -493,7 +520,7 @@ def run_portfolio_system():
     ) / 3.0
 
     daily_fee_drag = 0.0068 / 365.0
-    dec_cutoff = pd.to_datetime("2026-12-01")
+    uplift_cutoff = pd.to_datetime(uplift_start_date)
     uplift_factor = 1.0 + (dec_uplift_pct / 100.0)
 
     def objective(weights):
@@ -512,7 +539,7 @@ def run_portfolio_system():
                 continue
             lagged_date = returns_df.index[prev_idx - 1]
 
-            day_top_10 = get_top_10_holdings(idx_date)
+            day_top_10 = get_top_10_holdings(idx_date, dec_cutoff_setting)
             t1_w = day_top_10["Weight"].sum()
             t2_w = 1.0 - t1_w
 
@@ -533,10 +560,10 @@ def run_portfolio_system():
             )
 
             next_nav = modeled[-1] * (1.0 + gross_return)
-            if use_dec_uplift and idx_date >= dec_cutoff:
-                if dec_uplift_mode == "One-Step at Dec-01":
+            if use_dec_uplift and idx_date >= uplift_cutoff:
+                if dec_uplift_mode == "One-Step at Cutoff":
                     prev_date = pd.to_datetime(matched_dates[i - 1])
-                    if prev_date < dec_cutoff:
+                    if prev_date < uplift_cutoff:
                         next_nav *= uplift_factor
                     eval_nav = next_nav
                 else:
@@ -587,7 +614,7 @@ def run_portfolio_system():
             else:
                 lagged_date = idx_date
 
-            day_top_10 = get_top_10_holdings(idx_date)
+            day_top_10 = get_top_10_holdings(idx_date, dec_cutoff_setting)
             t1_w = day_top_10["Weight"].sum()
             t2_w = 1.0 - t1_w
 
@@ -608,10 +635,10 @@ def run_portfolio_system():
 
             current_model_nav = current_model_nav * (1.0 + gross_return)
 
-            if use_dec_uplift and idx_date >= dec_cutoff:
-                if dec_uplift_mode == "One-Step at Dec-01":
+            if use_dec_uplift and idx_date >= uplift_cutoff:
+                if dec_uplift_mode == "One-Step at Cutoff":
                     prev_date = pd.to_datetime(matched_dates[i - 1])
-                    if prev_date < dec_cutoff:
+                    if prev_date < uplift_cutoff:
                         current_model_nav *= uplift_factor
                     modeled_val = current_model_nav
                 else:
@@ -682,7 +709,9 @@ def run_portfolio_system():
     st.plotly_chart(cash_fig, use_container_width=True)
 
     st.subheader("Live Pre-Market Prediction (11:00 AM Decision Engine)")
-    live_top_10 = get_top_10_holdings(pd.to_datetime(uk_now.date()))
+    live_top_10 = get_top_10_holdings(
+        pd.to_datetime(uk_now.date()), dec_cutoff_setting
+    )
     tier1_weight = live_top_10["Weight"].sum()
     tier2_weight = 1.0 - tier1_weight
 
