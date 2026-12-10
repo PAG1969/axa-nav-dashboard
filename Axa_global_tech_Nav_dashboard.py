@@ -336,6 +336,87 @@ def get_top_10_holdings(target_date=None, dec_cutoff_date="2026-12-01"):
         })
 
 
+def simulate_nav_series(
+    weights,
+    dates_list,
+    actual_nav_dict,
+    returns_df,
+    soxx_ret,
+    igv_ret,
+    cien_ret,
+    core_residual_ret,
+    dec_cutoff_setting,
+    daily_fee_drag,
+    use_uplift,
+    uplift_cutoff,
+    uplift_factor,
+    uplift_mode,
+):
+    w_soxx, w_igv, w_cien, w_core = weights
+    current_nav = actual_nav_dict[dates_list[0]]
+    rows = []
+
+    for i, d_str in enumerate(dates_list):
+        actual_val = actual_nav_dict[d_str]
+        if i == 0:
+            modeled_val = actual_val
+            te_pct = 0.0
+        else:
+            idx_date = pd.to_datetime(d_str)
+            if idx_date in returns_df.index:
+                prev_idx = returns_df.index.get_loc(idx_date)
+                lagged_date = (
+                    returns_df.index[prev_idx - 1]
+                    if prev_idx > 0
+                    else idx_date
+                )
+            else:
+                lagged_date = idx_date
+
+            day_top_10 = get_top_10_holdings(idx_date, dec_cutoff_setting)
+            t1_w = day_top_10["Weight"].sum()
+            t2_w = 1.0 - t1_w
+
+            t1_ret_val = sum(
+                (row["Weight"] / t1_w) * returns_df[row["Ticker"]].loc[lagged_date]
+                for _, row in day_top_10.iterrows()
+            )
+            t2_ret_val = (
+                (w_soxx * soxx_ret.loc[lagged_date])
+                + (w_igv * igv_ret.loc[lagged_date])
+                + (w_cien * cien_ret.loc[lagged_date])
+                + (w_core * core_residual_ret.loc[lagged_date])
+            )
+
+            gross_return = (
+                (t1_w * t1_ret_val) + (t2_w * t2_ret_val) - daily_fee_drag
+            )
+
+            current_nav = current_nav * (1.0 + gross_return)
+
+            if use_uplift and idx_date >= uplift_cutoff:
+                if uplift_mode == "One-Step at Cutoff":
+                    prev_date = pd.to_datetime(dates_list[i - 1])
+                    if prev_date < uplift_cutoff:
+                        current_nav *= uplift_factor
+                    modeled_val = current_nav
+                else:
+                    modeled_val = current_nav * uplift_factor
+            else:
+                modeled_val = current_nav
+
+            te_pct = abs((modeled_val - actual_val) / actual_val) * 100
+
+        rows.append({
+            "Date": d_str,
+            "Actual NAV": actual_val,
+            "Modeled NAV": round(modeled_val, 4),
+            "Error (%)": round(te_pct, 2),
+        })
+
+    return pd.DataFrame(rows)
+
+
 def run_portfolio_system():
     st.subheader("Model Execution & Performance Engine")
 
@@ -418,6 +499,10 @@ def run_portfolio_system():
     mask_nov_25 = st.sidebar.checkbox(
         "Mask Nov 25 (`2026-11-25`) in Optimizer",
         value=False,
+    )
+    run_oos_check = st.sidebar.checkbox(
+        "Run Train-to-Nov-30 / Test-on-Dec Check",
+        value=True,
     )
 
     masked_dates = {"2026-07-30"}
@@ -523,140 +608,106 @@ def run_portfolio_system():
     uplift_cutoff = pd.to_datetime(uplift_start_date)
     uplift_factor = 1.0 + (dec_uplift_pct / 100.0)
 
-    def objective(weights):
-        w_soxx, w_igv, w_cien, w_core = weights
-        modeled = [actual_nav_dict[matched_dates[0]]]
-        errors = []
-
-        for i in range(1, len(matched_dates)):
-            d_str = matched_dates[i]
-            idx_date = pd.to_datetime(d_str)
-            if idx_date not in returns_df.index:
-                continue
-
-            prev_idx = returns_df.index.get_loc(idx_date)
-            if prev_idx == 0:
-                continue
-            lagged_date = returns_df.index[prev_idx - 1]
-
-            day_top_10 = get_top_10_holdings(idx_date, dec_cutoff_setting)
-            t1_w = day_top_10["Weight"].sum()
-            t2_w = 1.0 - t1_w
-
-            t1_ret_val = sum(
-                (row["Weight"] / t1_w) * returns_df[row["Ticker"]].loc[lagged_date]
-                for _, row in day_top_10.iterrows()
+    def fit_weights(eval_dates_list):
+        def objective(weights):
+            sim_df = simulate_nav_series(
+                weights=weights,
+                dates_list=eval_dates_list,
+                actual_nav_dict=actual_nav_dict,
+                returns_df=returns_df,
+                soxx_ret=soxx_ret,
+                igv_ret=igv_ret,
+                cien_ret=cien_ret,
+                core_residual_ret=core_residual_ret,
+                dec_cutoff_setting=dec_cutoff_setting,
+                daily_fee_drag=daily_fee_drag,
+                use_uplift=use_dec_uplift,
+                uplift_cutoff=uplift_cutoff,
+                uplift_factor=uplift_factor,
+                uplift_mode=dec_uplift_mode,
             )
+            valid = sim_df[
+                (pd.to_datetime(sim_df["Date"]) >= pd.to_datetime("2026-08-01"))
+                & (~sim_df["Date"].isin(masked_dates))
+            ]
+            return float(valid["Error (%)"].mean()) if not valid.empty else 0.0
 
-            t2_ret_val = (
-                (w_soxx * soxx_ret.loc[lagged_date])
-                + (w_igv * igv_ret.loc[lagged_date])
-                + (w_cien * cien_ret.loc[lagged_date])
-                + (w_core * core_residual_ret.loc[lagged_date])
-            )
+        init_w = [0.25, 0.25, 0.25, 0.25]
+        res = minimize(
+            objective,
+            init_w,
+            method="SLSQP",
+            bounds=[(0.0, 1.0)] * 4,
+            constraints={"type": "eq", "fun": lambda w: np.sum(w) - 1.0},
+        )
+        return res.x
 
-            gross_return = (
-                (t1_w * t1_ret_val) + (t2_w * t2_ret_val) - daily_fee_drag
-            )
+    opt_soxx, opt_igv, opt_cien, opt_core = fit_weights(matched_dates)
 
-            next_nav = modeled[-1] * (1.0 + gross_return)
-            if use_dec_uplift and idx_date >= uplift_cutoff:
-                if dec_uplift_mode == "One-Step at Cutoff":
-                    prev_date = pd.to_datetime(matched_dates[i - 1])
-                    if prev_date < uplift_cutoff:
-                        next_nav *= uplift_factor
-                    eval_nav = next_nav
-                else:
-                    eval_nav = next_nav * uplift_factor
-            else:
-                eval_nav = next_nav
-
-            modeled.append(next_nav)
-
-            if (
-                idx_date >= pd.to_datetime("2026-08-01")
-                and d_str not in masked_dates
-            ):
-                actual_val = actual_nav_dict[d_str]
-                te_pct = abs((eval_nav - actual_val) / actual_val) * 100
-                errors.append(te_pct)
-
-        return np.mean(errors) if errors else 0.0
-
-    initial_weights = [0.25, 0.25, 0.25, 0.25]
-    result = minimize(
-        objective,
-        initial_weights,
-        method="SLSQP",
-        bounds=[(0.0, 1.0)] * 4,
-        constraints={"type": "eq", "fun": lambda w: np.sum(w) - 1.0},
+    backtest_df = simulate_nav_series(
+        weights=[opt_soxx, opt_igv, opt_cien, opt_core],
+        dates_list=matched_dates,
+        actual_nav_dict=actual_nav_dict,
+        returns_df=returns_df,
+        soxx_ret=soxx_ret,
+        igv_ret=igv_ret,
+        cien_ret=cien_ret,
+        core_residual_ret=core_residual_ret,
+        dec_cutoff_setting=dec_cutoff_setting,
+        daily_fee_drag=daily_fee_drag,
+        use_uplift=use_dec_uplift,
+        uplift_cutoff=uplift_cutoff,
+        uplift_factor=uplift_factor,
+        uplift_mode=dec_uplift_mode,
     )
-    opt_soxx, opt_igv, opt_cien, opt_core = result.x
-
-    # Backtest Table Generation (with 1-day shifted alignment)
-    backtest_data = []
-    current_model_nav = actual_nav_dict[matched_dates[0]]
-
-    for i, d_str in enumerate(matched_dates):
-        actual_val = actual_nav_dict[d_str]
-        if i == 0:
-            te_pct = 0.0
-            modeled_val = actual_val
-        else:
-            idx_date = pd.to_datetime(d_str)
-            if idx_date in returns_df.index:
-                prev_idx = returns_df.index.get_loc(idx_date)
-                lagged_date = (
-                    returns_df.index[prev_idx - 1]
-                    if prev_idx > 0
-                    else idx_date
-                )
-            else:
-                lagged_date = idx_date
-
-            day_top_10 = get_top_10_holdings(idx_date, dec_cutoff_setting)
-            t1_w = day_top_10["Weight"].sum()
-            t2_w = 1.0 - t1_w
-
-            t1_ret_val = sum(
-                (row["Weight"] / t1_w) * returns_df[row["Ticker"]].loc[lagged_date]
-                for _, row in day_top_10.iterrows()
-            )
-            t2_ret_val = (
-                (opt_soxx * soxx_ret.loc[lagged_date])
-                + (opt_igv * igv_ret.loc[lagged_date])
-                + (opt_cien * cien_ret.loc[lagged_date])
-                + (opt_core * core_residual_ret.loc[lagged_date])
-            )
-
-            gross_return = (
-                (t1_w * t1_ret_val) + (t2_w * t2_ret_val) - daily_fee_drag
-            )
-
-            current_model_nav = current_model_nav * (1.0 + gross_return)
-
-            if use_dec_uplift and idx_date >= uplift_cutoff:
-                if dec_uplift_mode == "One-Step at Cutoff":
-                    prev_date = pd.to_datetime(matched_dates[i - 1])
-                    if prev_date < uplift_cutoff:
-                        current_model_nav *= uplift_factor
-                    modeled_val = current_model_nav
-                else:
-                    modeled_val = current_model_nav * uplift_factor
-            else:
-                modeled_val = current_model_nav
-
-            te_pct = abs((modeled_val - actual_val) / actual_val) * 100
-
-        backtest_data.append({
-            "Date": d_str,
-            "Actual NAV": actual_val,
-            "Modeled NAV": round(modeled_val, 4),
-            "Error (%)": round(te_pct, 2),
-        })
-
-    backtest_df = pd.DataFrame(backtest_data)
     st.dataframe(backtest_df)
+
+    # --- Train-through-Nov-30 / Out-of-Sample Test-on-Dec Check ---
+    if run_oos_check:
+        train_dates = [d for d in matched_dates if d <= "2026-11-30"]
+        dec_dates = [d for d in matched_dates if d >= "2026-12-01"]
+
+        if len(train_dates) > 5 and dec_dates:
+            oos_soxx, oos_igv, oos_cien, oos_core = fit_weights(train_dates)
+
+            # Run full sequence using train-only weights so Dec 1+ continues from Nov 30 cleanly
+            oos_full_df = simulate_nav_series(
+                weights=[oos_soxx, oos_igv, oos_cien, oos_core],
+                dates_list=matched_dates,
+                actual_nav_dict=actual_nav_dict,
+                returns_df=returns_df,
+                soxx_ret=soxx_ret,
+                igv_ret=igv_ret,
+                cien_ret=cien_ret,
+                core_residual_ret=core_residual_ret,
+                dec_cutoff_setting=dec_cutoff_setting,
+                daily_fee_drag=daily_fee_drag,
+                use_uplift=use_dec_uplift,
+                uplift_cutoff=uplift_cutoff,
+                uplift_factor=uplift_factor,
+                uplift_mode=dec_uplift_mode,
+            )
+            oos_dec_df = oos_full_df[oos_full_df["Date"] >= "2026-12-01"].copy()
+            full_dec_df = backtest_df[backtest_df["Date"] >= "2026-12-01"].copy()
+
+            st.subheader("Out-of-Sample Check (Fit ≤ Nov 30 → Test Dec 1+)")
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("SOXX (Full / OOS)", f"{opt_soxx:.2f} / {oos_soxx:.2f}")
+            m2.metric("IGV (Full / OOS)", f"{opt_igv:.2f} / {oos_igv:.2f}")
+            m3.metric("CIEN (Full / OOS)", f"{opt_cien:.2f} / {oos_cien:.2f}")
+            m4.metric("CORE (Full / OOS)", f"{opt_core:.2f} / {oos_core:.2f}")
+
+            c1, c2 = st.columns(2)
+            c1.metric(
+                "Dec Mean Abs Error (Full-Fit Weights)",
+                f"{full_dec_df['Error (%)'].mean():.2f}%",
+            )
+            c2.metric(
+                "Dec Mean Abs Error (Nov-30-Fit Weights)",
+                f"{oos_dec_df['Error (%)'].mean():.2f}%",
+            )
+
+            st.dataframe(oos_dec_df)
 
     # Plotly Chart
     st.subheader("Modeled NAV vs. Actual NAV Over Time")
